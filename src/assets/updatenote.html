@@ -1,0 +1,364 @@
+
+
+import React, { useState, useEffect } from "react";
+import {
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip,
+  LineChart,
+  Line,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Legend,
+} from "recharts";
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import "jspdf-autotable";
+
+type Transaction = {
+  id: number;
+  name: string;
+  amount: number;
+  type: "Thu nhập" | "Chi tiêu";
+  source: "Tài khoản" | "Tiền mặt";
+  date: string;
+};
+
+const STORAGE_KEY = "transactions_v3";
+const COLORS = ["#06b6d4", "#f97316", "#8b5cf6", "#ef4444"];
+
+function App() {
+  const [transactions, setTransactions] = useState<Transaction[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [name, setName] = useState("");
+  const [amount, setAmount] = useState<number>(0);
+  const [type, setType] = useState<"Thu nhập" | "Chi tiêu">("Thu nhập");
+  const [source, setSource] = useState<"Tài khoản" | "Tiền mặt">("Tài khoản");
+  const [date, setDate] = useState<string>(
+    new Date().toISOString().split("T")[0]
+  );
+
+  const [filterMonth, setFilterMonth] = useState<string>(
+    String(new Date().getMonth() + 1).padStart(2, "0")
+  );
+  const [filterYear, setFilterYear] = useState<string>(
+    String(new Date().getFullYear())
+  );
+
+  // 🆕 State cho modal chỉnh sửa
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
+  }, [transactions]);
+
+  // ➕ Thêm
+  const addTransaction = () => {
+    if (!name || amount <= 0) return;
+    const newTransaction: Transaction = {
+      id: Date.now(),
+      name,
+      amount,
+      type,
+      source,
+      date,
+    };
+    setTransactions([...transactions, newTransaction]);
+    setName("");
+    setAmount(0);
+  };
+
+  // ❌ Xóa
+  const deleteTransaction = (id: number) => {
+    setTransactions(transactions.filter((t) => t.id !== id));
+  };
+
+  // ✏️ Mở modal sửa
+  const openEditModal = (transaction: Transaction) => {
+    setEditingTransaction({ ...transaction });
+  };
+
+  // 💾 Lưu chỉnh sửa
+  const saveEdit = () => {
+    if (!editingTransaction) return;
+    setTransactions(
+      transactions.map((t) =>
+        t.id === editingTransaction.id ? editingTransaction : t
+      )
+    );
+    setEditingTransaction(null);
+  };
+
+  // 🔍 Lọc theo tháng/năm
+  const filteredTransactions = transactions.filter((t) => {
+    const d = new Date(t.date);
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const y = String(d.getFullYear());
+    return m === filterMonth && y === filterYear;
+  });
+/// tính toán
+  const totalIncome = filteredTransactions
+    .filter((t) => t.type === "Thu nhập")
+    .reduce((sum, t) => sum + t.amount, 0);
+
+  const totalExpense = filteredTransactions
+    .filter((t) => t.type === "Chi tiêu")
+    .reduce((sum, t) => sum + t.amount, 0);
+
+  const incomeBySource = ["Tài khoản", "Tiền mặt"].map((s) => ({
+    name: s,
+    value: filteredTransactions
+      .filter((t) => t.type === "Thu nhập" && t.source === s)
+      .reduce((sum, t) => sum + t.amount, 0),
+  }));
+
+  const expenseBySource = ["Tài khoản", "Tiền mặt"].map((s) => ({
+    name: s,
+    value: filteredTransactions
+      .filter((t) => t.type === "Chi tiêu" && t.source === s)
+      .reduce((sum, t) => sum + t.amount, 0),
+  }));
+
+  const cashflowOverTime = filteredTransactions.map((t) => ({
+    date: t.date,
+    income: t.type === "Thu nhập" ? t.amount : 0,
+    expense: t.type === "Chi tiêu" ? t.amount : 0,
+  }));
+
+  const exportExcel = () => {
+    const worksheet = XLSX.utils.json_to_sheet(filteredTransactions);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Transactions");
+    XLSX.writeFile(workbook, "transactions.xlsx");
+  };
+
+  const exportPDF = () => {
+    const doc = new jsPDF();
+    doc.text("Báo cáo Thu Chi", 14, 16);
+    (doc as any).autoTable({
+      head: [["Tên", "Loại", "Nguồn", "Số tiền", "Ngày"]],
+      body: filteredTransactions.map((t) => [
+        t.name,
+        t.type,
+        t.source,
+        t.amount.toLocaleString("vi-VN"),
+        t.date,
+      ]),
+    });
+    doc.save("transactions.pdf");
+  };
+
+  return (
+    <div className="bg-gray-900 min-h-screen text-white p-6">
+      <h1 className="text-3xl font-bold mb-5 text-cyan-400">💰 Quản lý thu chi</h1>
+
+      {/* Bộ lọc + xuất file */}
+      <div className="flex gap-3 mb-4">
+        <select
+          value={filterMonth}
+          onChange={(e) => setFilterMonth(e.target.value)}
+          className="text-black px-2 py-1 rounded"
+        >
+          {Array.from({ length: 12 }, (_, i) => (
+            <option key={i + 1} value={String(i + 1).padStart(2, "0")}>
+              Tháng {i + 1}
+            </option>
+          ))}
+        </select>
+        <input
+          type="number"
+          value={filterYear}
+          onChange={(e) => setFilterYear(e.target.value)}
+          className="text-black px-2 py-1 rounded"
+        />
+        <button onClick={exportExcel} className="bg-green-600 px-3 py-1 rounded">
+          Xuất Excel
+        </button>
+        <button onClick={exportPDF} className="bg-red-600 px-3 py-1 rounded">
+          Xuất PDF
+        </button>
+      </div>
+
+      {/* ... Biểu đồ giữ nguyên ... */}
+
+      {/* Form thêm */}
+      <div className="mb-6 bg-gray-800 p-4 rounded-lg shadow-lg">
+        <h2 className="text-xl mb-2 text-yellow-300">Thêm giao dịch</h2>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            placeholder="Tên khoản"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="text-black px-2 py-1 rounded"
+          />
+          <input
+            type="number"
+            placeholder="Số tiền"
+            value={amount}
+            onChange={(e) => setAmount(Number(e.target.value))}
+            className="text-black px-2 py-1 rounded"
+          />
+          <select
+            value={type}
+            onChange={(e) => setType(e.target.value as any)}
+            className="text-black px-2 py-1 rounded"
+          >
+            <option value="Thu nhập">Thu nhập</option>
+            <option value="Chi tiêu">Chi tiêu</option>
+          </select>
+          <select
+            value={source}
+            onChange={(e) => setSource(e.target.value as any)}
+            className="text-black px-2 py-1 rounded"
+          >
+            <option value="Tài khoản">Tài khoản</option>
+            <option value="Tiền mặt">Tiền mặt</option>
+          </select>
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="text-black px-2 py-1 rounded"
+          />
+          <button onClick={addTransaction} className="bg-green-500 px-3 py-1 rounded">
+            Thêm
+          </button>
+        </div>
+      </div>
+
+      {/* Danh sách giao dịch */}
+      <div className="bg-gray-800 p-4 rounded-lg shadow-lg">
+        <h2 className="text-xl mb-2 text-pink-300">Danh sách giao dịch</h2>
+        <table className="w-full text-center border border-gray-700">
+          <thead>
+            <tr className="bg-gray-700">
+              <th className="border px-2">Tên</th>
+              <th className="border px-2">Loại</th>
+              <th className="border px-2">Nguồn</th>
+              <th className="border px-2">Số tiền</th>
+              <th className="border px-2">Ngày</th>
+              <th className="border px-2">Hành động</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredTransactions.map((t) => (
+              <tr key={t.id}>
+                <td className="border px-2">{t.name}</td>
+                <td className="border px-2">{t.type}</td>
+                <td className="border px-2">{t.source}</td>
+                <td
+                  className={`border px-2 ${
+                    t.type === "Thu nhập" ? "text-green-400" : "text-red-400"
+                  }`}
+                >
+                  {t.amount.toLocaleString("vi-VN")} đ
+                </td>
+                <td className="border px-2">{t.date}</td>
+                <td className="border px-2 flex gap-2 justify-center">
+                  <button
+                    onClick={() => openEditModal(t)}
+                    className="bg-blue-500 px-2 py-1 rounded"
+                  >
+                    Sửa
+                  </button>
+                  <button
+                    onClick={() => deleteTransaction(t.id)}
+                    className="bg-red-500 px-2 py-1 rounded"
+                  >
+                    Xóa
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* 🆕 Modal chỉnh sửa */}
+      {editingTransaction && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center">
+          <div className="bg-gray-800 p-6 rounded-lg shadow-lg w-96">
+            <h2 className="text-xl mb-4 text-blue-300">Chỉnh sửa giao dịch</h2>
+            <div className="flex flex-col gap-2">
+              <input
+                type="text"
+                value={editingTransaction.name}
+                onChange={(e) =>
+                  setEditingTransaction({ ...editingTransaction, name: e.target.value })
+                }
+                className="text-black px-2 py-1 rounded"
+              />
+              <input
+                type="number"
+                value={editingTransaction.amount}
+                onChange={(e) =>
+                  setEditingTransaction({
+                    ...editingTransaction,
+                    amount: Number(e.target.value),
+                  })
+                }
+                className="text-black px-2 py-1 rounded"
+              />
+              <select
+                value={editingTransaction.type}
+                onChange={(e) =>
+                  setEditingTransaction({
+                    ...editingTransaction,
+                    type: e.target.value as any,
+                  })
+                }
+                className="text-black px-2 py-1 rounded"
+              >
+                <option value="Thu nhập">Thu nhập</option>
+                <option value="Chi tiêu">Chi tiêu</option>
+              </select>
+              <select
+                value={editingTransaction.source}
+                onChange={(e) =>
+                  setEditingTransaction({
+                    ...editingTransaction,
+                    source: e.target.value as any,
+                  })
+                }
+                className="text-black px-2 py-1 rounded"
+              >
+                <option value="Tài khoản">Tài khoản</option>
+                <option value="Tiền mặt">Tiền mặt</option>
+              </select>
+              <input
+                type="date"
+                value={editingTransaction.date}
+                onChange={(e) =>
+                  setEditingTransaction({ ...editingTransaction, date: e.target.value })
+                }
+                className="text-black px-2 py-1 rounded"
+              />
+            </div>
+            <div className="flex justify-end gap-2 mt-4">
+              <button
+                onClick={() => setEditingTransaction(null)}
+                className="bg-gray-500 px-3 py-1 rounded"
+              >
+                Hủy
+              </button>
+              <button
+                onClick={saveEdit}
+                className="bg-green-500 px-3 py-1 rounded"
+              >
+                Lưu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
